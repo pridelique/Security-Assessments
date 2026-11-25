@@ -40,6 +40,9 @@
 2. Changed `"price"` to `1`, forwarded the request.
 3. Reloaded the cart and started checkout — the amount due showed **1 THB**.
 
+![POST /api/cart with price set to 1 in Burp Repeater](images/price-tampering-burp.png)
+![Checkout showing 1 THB](images/price-tampering-result.png)
+
 **Impact:** any authenticated user can buy any product for an arbitrary price →
 direct financial loss.
 
@@ -66,6 +69,8 @@ item name before inserting.
    sent to Repeater.
 2. Changed `"password"` to `"1"`, forwarded.
 3. Response: **201 "Registration done"** — a 1-character password was accepted.
+
+![Register API accepting a 1-character password (201)](images/weak-password-201.png)
 
 **Impact:** client-side validation bypassed → weak passwords → easier account
 takeover.
@@ -112,6 +117,8 @@ to Supabase, it leaks other users' data immediately.
 - `GET /api/chat?after=abc` → **500 "Failed to load messages"**
   (`Number("abc")` → NaN → query fails).
 
+![/api/chat?after=abc returning 500](images/chat-after-500.png)
+
 **Impact:** low — causes a server error; no data exposure observed.
 
 **Fix:** validate `after` is a non-negative integer, return 400 otherwise.
@@ -127,31 +134,31 @@ to Supabase, it leaks other users' data immediately.
   `const userEmail = session.user.email` → `.eq("email", userEmail)`.
 - PoC: as user A, sent the update with `"email"` set to **B's** email and
   `"name":"HACKED"`. Result: **A's own** name changed, B untouched → the body
-  email is ignored. 
+  email is ignored.
 
 ### /api/cart, /api/chat, /api/orders — no IDOR
 - All three filter by `.eq("user_email", email)` where email comes from the session.
 - None accepts a user id/email from the client, so there is no parameter to tamper.
-- PoC: logged in as B, `GET /api/orders` returned only B's orders. 
+- PoC: logged in as B, `GET /api/orders` returned only B's orders.
 - Note on `after`: it is a pagination cursor (`.gt("id", after)`), scoped to the
   session user — it selects *which* of your own messages to return, not whose.
 
 ### /api/admin/* — vertical access control
 - Both admin routes call `isAdmin()` which checks `session.user.role === "admin"`;
   role comes from the encrypted Auth.js JWT, which the client cannot forge.
-- PoC: as a normal user, `GET /api/admin/orders` → **403 "Forbidden"**. 
+- PoC: as a normal user, `GET /api/admin/orders` → **403 "Forbidden"**.
 
 ### Negative quantity — blocked
 - `POST /api/cart` validates `!Number.isInteger(quantity) || quantity <= 0`.
-- PoC: sent `"qty":-5` → rejected (not added to cart). 
+- PoC: sent `"qty":-5` → rejected (not added to cart).
 
 ### Password storage
 - `auth.tsx` / register / update hash with bcrypt + salt (`bcrypt.hash`), compare
-  with `bcrypt.compare`. No plaintext storage.  (code review)
+  with `bcrypt.compare`. No plaintext storage. (code review)
 
 ### Reflected/stored XSS via React
 - `grep` for `dangerouslySetInnerHTML` across components → no matches. React escapes
-  output by default, so the common XSS sink is absent.  (code review)
+  output by default, so the common XSS sink is absent. (code review)
 
 ---
 
