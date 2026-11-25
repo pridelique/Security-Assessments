@@ -5,6 +5,7 @@
 **Environment:** local (http://localhost:3000)
 **Tester:** pridelique
 **Date:** 2026-11-25
+**Summary:** 4 findings (1 High, 2 Medium, 1 Low) — all fixed and verified.
 
 ---
 
@@ -49,7 +50,14 @@ direct financial loss.
 **Fix:** ignore the client-supplied price; look the real price up server-side by
 item name before inserting.
 
-**Status:** confirmed — not yet fixed.
+**Fix applied:** cart POST no longer accepts price from the client; it looks the
+price up server-side from the Google Sheet (via `app/lib/prices.ts`) by item name.
+
+**Verification:** re-sent `"price":1` in Burp → cart stored the real price, not 1.
+
+![After fix: price:1 now stores the real price](images/price-tampering-after.png)
+
+**Status:** fixed and verified.
 
 ---
 
@@ -77,7 +85,14 @@ takeover.
 
 **Fix:** validate `password.length >= 6` server-side in both routes before hashing.
 
-**Status:** confirmed — not yet fixed.
+**Fix applied:** added `password.length >= 6` check server-side in both register
+and user/update routes before hashing.
+
+**Verification:** re-sent `"password":"1"` → 400 "Password must be at least 6 characters".
+
+![After fix: 1-char password rejected with 400](images/weak-password-fixed-400.png)
+
+**Status:** fixed and verified.
 
 ---
 
@@ -102,7 +117,11 @@ to Supabase, it leaks other users' data immediately.
 
 **Fix:** delete the unused route (dead code).
 
-**Status:** confirmed — not yet fixed.
+**Fix applied:** deleted the unused `app/api/checkout/route.tsx`.
+
+**Verification:** GET /api/checkout → 404.
+
+**Status:** fixed and verified.
 
 ---
 
@@ -123,7 +142,14 @@ to Supabase, it leaks other users' data immediately.
 
 **Fix:** validate `after` is a non-negative integer, return 400 otherwise.
 
-**Status:** confirmed — not yet fixed.
+**Fix applied:** validate `after` is a non-negative integer; return 400 otherwise.
+
+**Verification:** `?after=abc` → 400 "Invalid parameter"; `?after=0` still works.
+
+![After fix: after=abc returns 400](images/chat-validation-fixed-400.png)
+
+**Status:** fixed and verified.
+
 
 ---
 
