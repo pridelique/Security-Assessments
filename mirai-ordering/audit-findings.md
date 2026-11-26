@@ -5,7 +5,7 @@
 **Environment:** local (http://localhost:3000)
 **Tester:** pridelique
 **Date:** 2026-11-25 to 2026-11-26
-**Summary:** 8 findings (1 High, 5 Medium, 2 Low) — 7 fixed and verified, 1 partially fixed.
+**Summary:** 9 findings (1 High, 5 Medium, 3 Low) — 7 fixed and verified, 1 partially fixed, 1 assessed.
 
 ---
 
@@ -21,6 +21,7 @@
 | 6 | Medium | No login rate limiting | auth.tsx | Fixed & verified |
 | 7 | Low | Missing security headers | next.config.ts | Fixed & verified |
 | 8 | Medium | Vulnerable dependencies | npm audit | Partially fixed (18/21) |
+| 9 | Low | Hardcoded Supabase anon key | app/lib/supabase.tsx | Assessed (not exploitable), remediated |
 
 ---
 
@@ -298,6 +299,41 @@ Next.js v16 major upgrade); the application runs normally after the fix.
 
 ---
 
+### [LOW] Hardcoded Supabase anon key — app/lib/supabase.tsx
+
+**How I found it**
+- Ran `gitleaks detect` across the full git history (86 commits).
+- It flagged one high-entropy JWT: the Supabase `anonKey` hardcoded in
+  `app/lib/supabase.tsx`.
+
+**Assessment (why this is low, not critical)**
+- The flagged value is the Supabase **anon (public) key**, which is shipped to the
+  browser by design. With Row Level Security enabled (see Verified secure), it
+  cannot read or write other users' rows, so the exposure is not exploitable.
+- The **service role key** (full database access, bypasses RLS) was **not** present
+  anywhere in history — it lives only in the gitignored `.env`, as it should.
+- gitleaks flags any high-entropy JWT; telling the anon key apart from the service
+  key is the judgment that matters here.
+
+**Impact:** low — a public-by-design key is exposed; no sensitive key leaked.
+
+**Fix:** move the anon key to an environment variable, so configuration is kept out
+of source and no real secret is ever hardcoded next to it.
+
+**Fix applied:** moved the key to `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local`
+(gitignored); `supabase.tsx` now reads from `process.env`. No history rewrite was
+performed — unnecessary for a public key.
+
+**Verification:** `gitleaks detect` still reports the key at the original commit
+(git history is immutable), which is expected and acceptable for a public key; the
+current source no longer hardcodes it.
+
+![gitleaks detect: one finding, the public anon key in git history](images/gitleaks-result.png)
+
+**Status:** assessed (not exploitable); remediated for hygiene.
+
+---
+
 ## Verified secure (tested, no issue)
 
 ### /api/user/update — no IDOR
@@ -342,8 +378,8 @@ Next.js v16 major upgrade); the application runs normally after the fix.
 
 This assessment used manual white-box source review plus dynamic testing with Burp
 Suite, covering authentication, authorization, input validation, business logic,
-file upload, security headers, and dependency hygiene.
+file upload, security headers, dependency hygiene, and secret scanning (gitleaks).
 
-As a natural next step, automated tooling would complement the manual work: secret
-scanning (gitleaks), static analysis (Semgrep), and automated DAST (OWASP ZAP).
-These are recommended for a follow-up round.
+As a natural next step, further automated tooling would complement the manual work:
+static analysis (Semgrep) and automated DAST (OWASP ZAP). These are recommended for
+a follow-up round.
