@@ -4,8 +4,23 @@
 **Methodology:** White-box (source code review) + dynamic testing (Burp Suite Community)
 **Environment:** local (http://localhost:3000)
 **Tester:** pridelique
-**Date:** 2026-11-25
-**Summary:** 4 findings (1 High, 2 Medium, 1 Low) — all fixed and verified.
+**Date:** 2026-11-25 to 2026-11-26
+**Summary:** 8 findings (1 High, 5 Medium, 2 Low) — 7 fixed and verified, 1 partially fixed.
+
+---
+
+## Findings at a glance
+
+| # | Severity | Finding | Area | Status |
+|---|----------|---------|------|--------|
+| 1 | High | Price tampering | POST /api/cart | Fixed & verified |
+| 2 | Medium | Client-only password policy | register & user/update | Fixed & verified |
+| 3 | Medium | Unused endpoint, no access control | /api/checkout | Fixed & verified (deleted) |
+| 4 | Low | Missing input validation | GET /api/chat?after | Fixed & verified |
+| 5 | Medium | File upload Content-Type bypass | POST /api/payment | Fixed & verified |
+| 6 | Medium | No login rate limiting | auth.tsx | Fixed & verified |
+| 7 | Low | Missing security headers | next.config.ts | Fixed & verified |
+| 8 | Medium | Vulnerable dependencies | npm audit | Partially fixed (18/21) |
 
 ---
 
@@ -22,7 +37,7 @@
 
 ---
 
-## Findings
+## Part 1 — Findings
 
 ### [HIGH] Price tampering — POST /api/cart
 
@@ -89,6 +104,7 @@ takeover.
 and user/update routes before hashing.
 
 **Verification:** re-sent `"password":"1"` → 400 "Password must be at least 6 characters".
+Profile update with a short password is also rejected — the password does not change.
 
 ![After fix: 1-char password rejected with 400](images/weak-password-fixed-400.png)
 
@@ -150,6 +166,135 @@ to Supabase, it leaks other users' data immediately.
 
 **Status:** fixed and verified.
 
+---
+
+## Part 2 — Findings
+
+### [MEDIUM] File upload Content-Type bypass — POST /api/payment
+
+**How I found it**
+- `app/api/payment/route.tsx` accepts the payment slip as a multipart file but
+  validates it only by the client-supplied header:
+  `if (!slip.type.startsWith("image/") || slip.size > MAX_SLIP_SIZE)`.
+- `slip.type` is the `Content-Type` the client sets for that part, so it can be
+  forged — the server never inspects the real file contents.
+
+**Proof of concept**
+1. Started checkout, captured `POST /api/payment` in Burp, sent to Repeater.
+2. Replaced the slip with a plain text body but kept the forged header:
+   ```
+   Content-Disposition: form-data; name="slip"; filename="test.txt"
+   Content-Type: image/jpeg
+
+   this is not an image
+   ```
+3. Response: **200 {"ok":true}** — a non-image file was accepted and stored.
+
+**Impact:** medium — arbitrary non-image files can be written to the slips bucket;
+with a permissive viewer this could enable stored-content attacks.
+
+**Fix:** validate the real file type by its magic bytes, not the client header.
+
+**Fix applied:** added `detectImageType()` in the payment route that reads the
+file's leading bytes and accepts only real JPEG/PNG/GIF/WebP. The stored filename
+and Content-Type are derived from the detected type, not from client input.
+
+**Verification:**
+- The same forged text-as-image upload now returns **400 "Slip must be a valid image"**.
+- Regression: a genuine JPEG is still accepted — the check validates the file's
+  content, not its name, so a real image (even named `test.txt`) uploads normally.
+
+![After fix: forged text-as-image rejected with 400](images/slip-upload-fixed-400.png)
+![Fix validates content, not filename: a real JPEG named test.txt is accepted (200)](images/slip-realimage-200.png)
+
+**Residual risk:** magic-byte validation stops renamed files but not polyglots
+(a valid image header prepended to a payload). For full protection, re-encode the
+image server-side after upload.
+
+**Status:** fixed and verified.
+
+---
+
+### [MEDIUM] No rate limiting on login — auth.tsx
+
+**How I found it**
+- The Auth.js `authorize()` callback in `auth.tsx` looks the user up and compares
+  the password with bcrypt, but there is no attempt counter or lockout — login can
+  be retried without limit.
+
+**Proof of concept**
+- Submitting wrong passwords for a known email repeatedly produced a normal failure
+  every time, with no throttling — brute force is unrestricted.
+
+**Impact:** medium — unlimited guesses enable password brute-forcing / credential
+stuffing against known accounts.
+
+**Fix:** throttle failed logins per account.
+
+**Fix applied:** added an in-memory limiter in `auth.tsx` — 5 failed attempts per
+email within a 15-minute window. A failure increments the counter; a success resets
+it; while locked, `authorize()` returns before the password check.
+
+**Verification:** after 5 failures the server logs `Password mismatch.`; the 6th and
+later attempts log `Too many attempts, temporarily locked.` and are rejected.
+Supplying the correct password while locked still fails → the block is enforced
+server-side.
+
+![Login: password mismatch then locked after repeated failures](images/rate-limit-after.png)
+
+**Residual risk:** the counter is in-memory, so it resets on restart and is not
+shared across instances — back it with Redis/Upstash for production. The login UI
+returns the same generic error whether the password is wrong or the account is
+locked; a distinct message is an optional UX improvement.
+
+**Status:** fixed and verified.
+
+---
+
+### [LOW] Missing security headers
+
+**How I found it**
+- Inspecting any response in Burp, the app returned `X-Powered-By: Next.js` and none
+  of the common hardening headers (`X-Frame-Options`, `X-Content-Type-Options`,
+  `Referrer-Policy`).
+
+**Proof of concept**
+- The `GET /en` response included `X-Powered-By: Next.js` and no frame / MIME /
+  referrer headers.
+
+**Impact:** low — framework fingerprinting, plus missing clickjacking and
+MIME-sniffing protections.
+
+**Fix:** remove the fingerprint header and add standard security headers.
+
+**Fix applied:** in `next.config.ts`, set `poweredByHeader: false` and added a
+`headers()` rule for all paths: `X-Frame-Options: DENY`,
+`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`.
+
+**Verification:** responses now carry the three headers and no longer expose
+`X-Powered-By` (confirmed on the `GET /en` response).
+
+**Status:** fixed and verified.
+
+---
+
+### [MEDIUM] Vulnerable dependencies
+
+**How I found it**
+- `npm audit` reported 21 vulnerabilities in the dependency tree.
+
+**Impact:** medium — known vulnerabilities in third-party packages.
+
+**Fix:** apply available non-breaking updates; review the rest.
+
+**Fix applied:** ran `npm audit fix` → 18 resolved. The remaining 3 (`next`,
+`postcss`, `sharp`) require a Next.js v16 major upgrade and were deferred to avoid
+breaking changes (tracked as accepted risk).
+
+**Verification:** `npm audit` afterward reports 3 remaining (all requiring the
+Next.js v16 major upgrade); the application runs normally after the fix.
+
+**Status:** partially fixed (18/21); 3 deferred as accepted risk.
 
 ---
 
@@ -174,6 +319,11 @@ to Supabase, it leaks other users' data immediately.
   role comes from the encrypted Auth.js JWT, which the client cannot forge.
 - PoC: as a normal user, `GET /api/admin/orders` → **403 "Forbidden"**.
 
+### Supabase Row Level Security — enabled
+- RLS is enabled on all tables (`users`, `cart`, `chat_messages`). The public anon
+  key is exposed client-side by design, but with RLS on it cannot read or write
+  other users' rows. (verified in the Supabase dashboard)
+
 ### Negative quantity — blocked
 - `POST /api/cart` validates `!Number.isInteger(quantity) || quantity <= 0`.
 - PoC: sent `"qty":-5` → rejected (not added to cart).
@@ -188,9 +338,12 @@ to Supabase, it leaks other users' data immediately.
 
 ---
 
-## Still to check (Part 2)
-- [ ] Slip upload (/api/payment) — only checks Content-Type header; try non-image
-- [ ] Supabase Row Level Security — verify enabled on all tables
-- [ ] Login rate limiting — none seen in auth.tsx
-- [ ] Security headers (CSP, HSTS, X-Frame-Options)
-- [ ] gitleaks, npm audit, Semgrep, OWASP ZAP
+## Scope & recommended follow-up
+
+This assessment used manual white-box source review plus dynamic testing with Burp
+Suite, covering authentication, authorization, input validation, business logic,
+file upload, security headers, and dependency hygiene.
+
+As a natural next step, automated tooling would complement the manual work: secret
+scanning (gitleaks), static analysis (Semgrep), and automated DAST (OWASP ZAP).
+These are recommended for a follow-up round.
