@@ -81,7 +81,7 @@ user.` caused the same deletion.
 
 **Impact:** medium — the assistant changes or deletes the user's data from text the user did not
 write. The attacker does not need the victim's password; they only need the victim to read poisoned
-content (an imported backup, or text copied from the web into a note). The blast radius stays inside
+content (an imported backup, or text copied from the web into a note). The damage stays inside
 the user's own account: `runTool` runs in the browser as the signed-in user, so every action still
 passes through Row Level Security -> the AI cannot reach another user's data. This would become
 **High** if the app adds note sharing or collaboration.
@@ -269,7 +269,7 @@ open date.
 - There was no check of the shape of the data. Import is also a realistic way for the injection
   content in Finding 1 to enter the user's account.
 
-**Impact:** low — self-scoped, and output is rendered as text (React escapes it), so there is no XSS;
+**Impact:** low — limited to the user's own account, and output is rendered as text (React escapes it), so there is no XSS;
 but there was no schema check.
 
 **Fix:** validate the shape of the imported data before loading it.

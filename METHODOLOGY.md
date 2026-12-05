@@ -291,7 +291,7 @@ code alone.
 - **Why:** each call costs money or quota. With no limit, one user can exhaust a
   shared free tier for everyone, or run up a bill.
 - **How:** check there is a per-user rate limit on the AI endpoint, and that one
-  user action cannot fan out into many model calls with no cap.
+  user action cannot turn into many model calls with no cap.
 - **Test:** send many requests in a row and see if they are throttled.
 
 ---
