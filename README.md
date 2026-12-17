@@ -50,6 +50,9 @@ TypeScript, Supabase and a Groq language model.
 - **Authorization:** I built and own this app.
 - **Result:** 10 findings (2 Medium, 1 Low-Medium, 7 Low or Info). 8 fixed and
   verified, 1 accepted as a design choice, 1 assessed as low risk.
+- **Re-check:** 17 December 2026, after two new pages (Daily plan, Collection)
+  were added. The new tables and all four storage policies were verified. No
+  new findings.
 
 The most serious problems were in the **AI assistant**. It could change the
 user's data through tool calls, with no confirmation step. It also followed

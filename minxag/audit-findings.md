@@ -4,7 +4,7 @@
 **Method:** White-box (source code review) + dynamic testing (live app, curl, Supabase dashboard)
 **Environment:** production (https://minxag.vercel.app) + source
 **Tester:** pridelique
-**Date:** 2026-12-04 to 2026-12-05
+**Date:** 2026-12-04 to 2026-12-05 (re-check of new features: 2026-12-17, Part 2)
 **Summary:** 10 findings (2 Medium, 1 Low-Medium, 7 Low/Info) — 8 fixed and verified, 1 accepted, 1 assessed.
 
 ---
@@ -416,6 +416,66 @@ react-router to v7 is recommended and should be tested on its own.
 
 - `get_data` returns `"(sealed until it opens)"` for letters that are not open yet, so the assistant
   cannot read a sealed letter. (code review; see Finding 7 for the client-side UI note)
+
+---
+
+## Part 2 — Re-check after new features (2026-12-17)
+
+Two pages were added after the assessment: **Daily plan** (notes against times of the day) and
+**Collection** (picture cards and side quests). The bucket list also got categories. I checked them
+before deployment, against the same areas.
+
+**Attack surface added**
+
+- Table `daily_logs` (date, time, body) and table `collection_items` (kind, title, note, image_id,
+  date, done, done_at), both from `supabase/schema-v3.sql` -> 17 tables in total.
+- More uploads to, and deletes from, the `images` bucket (Collection cards).
+- Bucket list categories, kept in `user_settings.prefs` (an existing column).
+
+**Steps and results**
+
+1. Read `schema-v3.sql`: RLS on, four policies per table (`auth.uid() = user_id`, `to authenticated`),
+   primary key `(user_id, id)` -> same model as the other tables.
+2. Ran in the SQL editor:
+
+   ```sql
+   select tablename, rowsecurity from pg_tables where schemaname = 'public' order by 1;
+   ```
+
+   -> `rowsecurity = true` on every table, the two new ones included.
+
+   ```sql
+   select tablename, policyname, cmd, roles from pg_policies
+   where tablename in ('daily_logs', 'collection_items') order by 1, 2;
+   ```
+
+   -> eight policies (read, add, change, delete on each table), all `{authenticated}`.
+3. Storage: the first round only checked the read policy. This time I listed all of them:
+
+   ```sql
+   select policyname, cmd, qual, with_check from pg_policies
+   where schemaname = 'storage' and tablename = 'objects';
+   ```
+
+   -> four policies. SELECT, UPDATE and DELETE use `qual`; INSERT uses `with_check`. Each one is
+   `bucket_id = 'images' AND (storage.foldername(name))[1] = auth.uid()::text`. UPDATE has no
+   `with_check`, so Postgres checks the new row with the same `USING` rule -> a file cannot be
+   moved into another user's folder.
+
+   ![All four storage policies are scoped to the user's own folder](images/recheck-storage-policies.png)
+
+4. Code review of `src/pages/Collection.tsx`: pictures go through `saveImage` (re-encoded to JPEG in
+   the browser), deleting a card also deletes its image. No `dangerouslySetInnerHTML` in either new
+   page.
+5. Code review of `design/v3/ChatBot.tsx`: `get_data` does not return Daily plan or Collection data,
+   and no tool writes to them; the assistant can only open the pages -> no new prompt-injection path.
+6. Code review of `store/cloud.ts`: the two tables are added to the same table list, so they use the
+   same signed-in token and `user_id` scoping as the rest.
+
+**Result:** no new findings.
+
+**Note:** backup import still checks only `todos` and `notes` (F8), so the new fields are not
+shape-checked. Own account only, rendered as text -> no change to the F8 rating.
 
 ---
 

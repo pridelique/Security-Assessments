@@ -1,7 +1,7 @@
 # Security Assessment Report — minxag
 
 **Prepared by:** pridelique
-**Date:** 5 December 2026
+**Date:** 5 December 2026 (re-check of new features: 17 December 2026, Section 7)
 **Assessment type:** White-box source-code review + dynamic testing
 **Environment:** Production (https://minxag.vercel.app) + source
 **Application:** minxag — personal productivity web app (Vite + React + TypeScript, Supabase, Groq LLM)
@@ -228,6 +228,39 @@ Recommended next steps, in priority order:
 4. Run static analysis (Semgrep) and automated DAST (OWASP ZAP) as a follow-up round.
 
 With the two Medium findings remediated and verified, the application's current security posture is assessed as **good** for its stage, with a clear and limited path to further hardening.
+
+---
+
+## 7. Re-check — New Features (17 December 2026)
+
+After the assessment, two pages and one change were added to the app. I reviewed them against the same areas before they were deployed.
+
+**What changed**
+
+| Change | Attack surface added |
+| ------ | -------------------- |
+| **Daily plan** — notes against times of the day | new table `daily_logs` |
+| **Collection** — picture cards ("For the plot") and side quests finished with a picture | new table `collection_items`; more uploads to and deletes from the `images` bucket |
+| **Bucket list categories** | stored in the existing `user_settings.prefs` (no new table or column) |
+
+The app now has 17 tables (15 before).
+
+**Results**
+
+- **Row Level Security** — the new tables are made by `supabase/schema-v3.sql`, which enables RLS and adds the same four per-operation policies (`auth.uid() = user_id`, `to authenticated` only) and the composite primary key `(user_id, id)`. Verified in the SQL editor: `pg_tables` shows `rowsecurity = true` on every public table, and `pg_policies` shows all eight policies on the two new tables. (verified)
+- **Storage bucket** — the original assessment confirmed only the read policy. All four policies are now confirmed: SELECT, UPDATE and DELETE are scoped by `qual`, and INSERT by `with_check`, each to `bucket_id = 'images'` and the user's own folder. The UPDATE policy has no separate `with_check`, so Postgres applies its `USING` rule to the new row as well, and a file cannot be moved into another user's folder. (verified in the SQL editor)
+- **Image upload** — Collection uses the same `saveImage` path as other pages (re-encoded to JPEG in the browser, stored under the user's own folder). (code review)
+- **AI assistant** — `get_data` does not include Daily plan or Collection content, and no tool changes them; the assistant can only open the two pages. The prompt-injection surface (F1) is unchanged. (code review)
+- **XSS** — all new text (notes, captions, quest names) is rendered as React text; no `dangerouslySetInnerHTML`. (code review)
+- **Cloud sync** — the new tables use the same per-user token and `user_id` scoping as the existing ones (`store/cloud.ts`). (code review)
+
+**New findings:** none.
+
+**Note (Info, same class as F8):** backup import still checks only the `todos` and `notes` arrays, so the new `dailyLogs` and `collection` fields are not shape-checked. The effect is limited to the user's own account and text is rendered safely, so this does not change the F8 rating.
+
+The open follow-ups in Section 6 are unchanged.
+
+![Re-check: all four storage policies are scoped to the user's own folder](images/recheck-storage-policies.png)
 
 ---
 
